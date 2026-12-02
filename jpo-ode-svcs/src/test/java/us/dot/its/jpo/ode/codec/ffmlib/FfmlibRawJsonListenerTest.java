@@ -211,6 +211,20 @@ class FfmlibRawJsonListenerTest {
 
   @Test
   @SuppressWarnings("unchecked")
+  void disabledDeadLetterTopicCommitsInputWithoutSending() throws Exception {
+    when(rawService.parseFfmDecodeInput(anyString(), eq(SupportedMessageType.BSM)))
+        .thenThrow(new IllegalArgumentException("bad bytes"));
+    when(output.skipIfDisabled("dlq.OdeRawEncodedBSMJson")).thenReturn(true);
+
+    listener.bsm(record, acknowledgment);
+
+    verify(quarantineProducer, never()).send(any(ProducerRecord.class));
+    verify(acknowledgment).acknowledge();
+    assertEquals("UP", listener.health().getStatus().getCode());
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
   void failedQuarantineLeavesInputUncommittedAndMarksHealthDown() throws Exception {
     when(rawService.parseFfmDecodeInput(anyString(), eq(SupportedMessageType.BSM)))
         .thenThrow(new IllegalArgumentException("bad bytes"));

@@ -135,22 +135,32 @@ public class FfmlibDirectUdpDecoder implements HealthIndicator {
       }
     } else {
       category = FfmlibFailures.category(error, true);
-      recordSuccess(type);
+      // An input error ends the run of operational failures but says nothing about a codec
+      // already reported DOWN; only a decoded datagram clears that.
+      resetConsecutiveFailures(type);
       log.debug("Quarantining undecodable {} datagram as {}", type, category, error);
     }
     quarantine(rawTopic, rawJsonOnFailure, category);
   }
 
   private void recordSuccess(SupportedMessageType type) {
+    resetConsecutiveFailures(type);
+    unhealthyTypes.remove(type.name());
+  }
+
+  private void resetConsecutiveFailures(SupportedMessageType type) {
     AtomicInteger failures = consecutiveInfrastructureFailures.get(type);
     if (failures != null) {
       failures.set(0);
     }
-    unhealthyTypes.remove(type.name());
   }
 
   private void quarantine(String rawTopic, Supplier<String> rawJsonOnFailure, String category) {
     String dltTopic = FfmlibDeadLetterTopics.forRawTopic(rawTopic);
+    if (output.skipIfDisabled(dltTopic)) {
+      // Startup does not require a disabled topic to exist; the datagram is dropped by config.
+      return;
+    }
     try {
       ProducerRecord<String, String> deadLetter = new ProducerRecord<>(dltTopic, null,
           rawJsonOnFailure.get());

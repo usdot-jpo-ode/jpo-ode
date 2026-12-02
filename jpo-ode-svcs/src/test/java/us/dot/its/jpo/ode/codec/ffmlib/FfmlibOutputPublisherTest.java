@@ -59,6 +59,23 @@ class FfmlibOutputPublisherTest {
 
   @Test
   @SuppressWarnings("unchecked")
+  void skipIfDisabledCountsOnlyDisabledTopics() {
+    OdeKafkaProperties properties = new OdeKafkaProperties();
+    properties.setDisabledTopics(Set.of("dlq.OdeRawEncodedBSMJson"));
+    SimpleMeterRegistry meters = new SimpleMeterRegistry();
+    var publisher = new FfmlibOutputPublisher(mock(KafkaTemplate.class), properties, meters);
+
+    assertTrue(publisher.skipIfDisabled("dlq.OdeRawEncodedBSMJson"));
+    assertFalse(publisher.skipIfDisabled("dlq.OdeRawEncodedMAPJson"));
+
+    assertEquals(1.0, meters.counter("ode.ffmlib.output.skipped", "topic",
+        "dlq.OdeRawEncodedBSMJson", "reason", "disabled_topic").count());
+    assertEquals(0.0, meters.counter("ode.ffmlib.output.skipped", "topic",
+        "dlq.OdeRawEncodedMAPJson", "reason", "disabled_topic").count());
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
   void kafkaConfirmationCompletesWithPublishedOutcomeAndRecordsLatency() throws Exception {
     KafkaTemplate<String, String> producer = mock(KafkaTemplate.class);
     var message = message();

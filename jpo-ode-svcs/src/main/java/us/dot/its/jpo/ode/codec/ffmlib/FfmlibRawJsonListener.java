@@ -435,6 +435,13 @@ public class FfmlibRawJsonListener implements HealthIndicator {
   private void quarantine(ConsumerRecord<String, String> original, String listenerId,
       String sourceTopic, String category, int attempts) {
     String dltTopic = FfmlibDeadLetterTopics.forRawTopic(sourceTopic);
+    if (output.skipIfDisabled(dltTopic)) {
+      // Startup does not require a disabled topic to exist, so sending would fail on every
+      // redelivery. The record is dropped by configuration and the caller commits its offset.
+      log.debug("Dead-letter topic {} is disabled; not quarantining {} offset {} ({})", dltTopic,
+          original.topic(), original.offset(), category);
+      return;
+    }
     ProducerRecord<String, String> deadLetter = new ProducerRecord<>(dltTopic, original.key(),
         original.value());
     deadLetter.headers()

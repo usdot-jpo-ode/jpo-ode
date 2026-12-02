@@ -57,8 +57,7 @@ public class FfmlibOutputPublisher {
   public CompletableFuture<PublicationOutcome> publish(PreparedDecodedMessage message) {
     long start = System.nanoTime();
     CompletableFuture<PublicationOutcome> result = new CompletableFuture<>();
-    if (isDisabled(message.topic())) {
-      skipped(message.topic()).increment();
+    if (skipIfDisabled(message.topic())) {
       result.complete(PublicationOutcome.SKIPPED_DISABLED);
       return result;
     }
@@ -87,6 +86,21 @@ public class FfmlibOutputPublisher {
    */
   public boolean isDisabled(String topic) {
     return disabledTopics != null && disabledTopics.contains(topic);
+  }
+
+  /**
+   * Reports whether publishing to the topic is disabled, counting the record as skipped when it
+   * is. Dead-letter writes use this too, so a disabled {@code dlq.} topic is never written.
+   *
+   * @param topic Kafka topic name
+   * @return true when the record must not be sent
+   */
+  boolean skipIfDisabled(String topic) {
+    if (!isDisabled(topic)) {
+      return false;
+    }
+    skipped(topic).increment();
+    return true;
   }
 
   private void finish(PreparedDecodedMessage message, long start,

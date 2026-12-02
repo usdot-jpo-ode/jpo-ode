@@ -1,6 +1,7 @@
 package us.dot.its.jpo.ode.codec.ffmlib;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -14,6 +15,7 @@ import static org.mockito.Mockito.when;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -163,6 +165,47 @@ class FfmlibDirectUdpDecoderTest {
     direct.decodeAndPublish(input, SupportedMessageType.BSM, RAW_TOPIC, () -> RAW_JSON);
 
     assertEquals(Status.UP, direct.health().getStatus());
+  }
+
+  @Test
+  void inputErrorDoesNotClearACodecOutage() {
+    when(decoder.prepareRaw(any(), any(), any(), any())).thenThrow(
+        new FfmlibDecodeService.InfrastructureFailure("native capacity", null));
+    when(decoder.codecDecodesReferenceMessage()).thenReturn(false);
+    direct.decodeAndPublish(input, SupportedMessageType.BSM, RAW_TOPIC, () -> RAW_JSON);
+    direct.decodeAndPublish(input, SupportedMessageType.BSM, RAW_TOPIC, () -> RAW_JSON);
+    assertEquals(Status.DOWN, direct.health().getStatus());
+
+    org.mockito.Mockito.doThrow(new IllegalArgumentException("Error decoding PDU"))
+        .when(decoder).prepareRaw(any(), any(), any(), any());
+    direct.decodeAndPublish(input, SupportedMessageType.BSM, RAW_TOPIC, () -> RAW_JSON);
+
+    assertEquals(Status.DOWN, direct.health().getStatus());
+    assertEquals("malformed_payload", header(lastDeadLetter(), "failure-category"));
+
+    org.mockito.Mockito.doReturn(prepared).when(decoder).prepareRaw(any(), any(), any(), any());
+    when(output.publish(prepared)).thenReturn(new CompletableFuture<>());
+    direct.decodeAndPublish(input, SupportedMessageType.BSM, RAW_TOPIC, () -> RAW_JSON);
+
+    assertEquals(Status.UP, direct.health().getStatus());
+  }
+
+  @Test
+  void disabledDeadLetterTopicIsNotWritten() {
+    when(decoder.prepareRaw(any(), any(), any(), any()))
+        .thenThrow(new IllegalArgumentException("Error decoding PDU"));
+    when(output.skipIfDisabled(DLQ_TOPIC)).thenReturn(true);
+    AtomicBoolean rawJsonBuilt = new AtomicBoolean();
+
+    direct.decodeAndPublish(input, SupportedMessageType.BSM, RAW_TOPIC, () -> {
+      rawJsonBuilt.set(true);
+      return RAW_JSON;
+    });
+
+    verify(quarantineProducer, never()).send(any(ProducerRecord.class));
+    assertFalse(rawJsonBuilt.get());
+    assertEquals(0.0, meters.counter("ode.ffmlib.direct.quarantine.failures", "topic", DLQ_TOPIC)
+        .count());
   }
 
   @Test
