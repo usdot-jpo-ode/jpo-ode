@@ -99,7 +99,9 @@ python3 scripts/benchmarks/run_linux_ffmlib_latency.py \
 Defaults are 300,000 measured BSMs, 1,000 warmups, and 1,000/s. The runner builds
 images, uses a temporary Compose override, verifies ODE and Kafka are uncapped
 before sending, targets one-second cgroup sampling, and restores the deployment
-limits in its cleanup path. It writes a timestamped `linux-*` directory with
+limits in its cleanup path. The override pins FFM mode, one listener per type,
+`KAFKA_LINGER_MS=0`, and `KAFKA_COMPRESSION_TYPE=none`; cleanup returns ODE to
+the settings in `.env`. It writes a timestamped `linux-*` directory with
 latency CSV/JSON, `resource-samples.csv`, `runtime-evidence.json`, and `runner.log`.
 Check restoration status in the evidence even if setup or acceptance fails.
 This runner recreates services in the existing stack; use a dedicated test
@@ -125,8 +127,10 @@ python3 scripts/benchmarks/run_linux_codec_comparison.py \
   --external-only --adm-processes 4 --message-type map --count 50000 --rate 100
 ```
 
-`--resume` skips existing measured results, including failed ones. These runners
-use the local stack and include repository-specific container names and setup
+`--resume` skips existing measured results, including failed ones. The sequential
+runner applies the same pinned listener and producer settings and changes only
+`ODE_ASN1_CODEC_MODE`, including for `--external-only`. These runners use the
+local stack and include repository-specific container names and setup
 assumptions; review their settings before adapting them to another deployment.
 They restore the FFM stack and limits during cleanup.
 

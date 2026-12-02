@@ -31,6 +31,85 @@ def scrub(value):
     return re.sub(r"(https?://)[^/@\s]+:[^/@\s]+@", r"\1[REDACTED]@", value)
 
 
+def workload_settings(mode="ffm"):
+    """ODE settings the measured container must use.
+
+    Listener concurrency matches the shipped default of one consumer per type.
+    Linger and compression are the shared producer settings; the removed
+    ODE_FFM_PRODUCER_* keys are not part of the rendered Compose environment.
+    """
+    return {
+        "ODE_ASN1_CODEC_MODE": mode,
+        "ODE_FFM_LISTENER_CONCURRENCY": "1",
+        "ODE_FFM_STARTUP_TIMEOUT": "120s",
+        "ODE_FFM_SYNC_COMMITS": "false",
+        "ODE_FFM_RAW_PARTITION_STRATEGY": "round_robin",
+        "KAFKA_LINGER_MS": "0",
+        "KAFKA_COMPRESSION_TYPE": "none",
+    }
+
+
+def environment_map(environment):
+    if not environment:
+        return {}
+    if isinstance(environment, list):
+        mapped = {}
+        for item in environment:
+            key, separator, value = str(item).partition("=")
+            if separator:
+                mapped[key] = value
+        return mapped
+    return environment
+
+
+def mismatched_settings(environment, expected):
+    actual = environment_map(environment)
+    mismatches = []
+    for key, expected_value in expected.items():
+        value = actual.get(key)
+        if key not in actual or value is None or str(value).lower() != expected_value.lower():
+            mismatches.append(key)
+    return mismatches
+
+
+def uncapped_override_text():
+    environment = "\n".join(
+        f"      {key}: {json.dumps(value)}" for key, value in workload_settings().items())
+    return f"""services:
+  ode:
+    cpus: !reset null
+    mem_limit: !reset null
+    mem_reservation: !reset null
+    memswap_limit: !reset null
+    cpu_quota: !reset null
+    cpu_period: !reset null
+    cpuset: !reset null
+    deploy:
+      resources:
+        limits: !reset null
+    environment:
+{environment}
+  kafka:
+    cpus: !reset null
+    mem_limit: !reset null
+    mem_reservation: !reset null
+    memswap_limit: !reset null
+    cpu_quota: !reset null
+    cpu_period: !reset null
+    cpuset: !reset null
+    deploy:
+      resources:
+        limits: !reset null
+"""
+
+
+def with_codec_mode(override_text, mode):
+    needle = "ODE_ASN1_CODEC_MODE: " + json.dumps("ffm")
+    if needle not in override_text:
+        raise RuntimeError("benchmark override is missing ODE_ASN1_CODEC_MODE")
+    return override_text.replace(needle, "ODE_ASN1_CODEC_MODE: " + json.dumps(mode), 1)
+
+
 class Runner:
     def __init__(self, output_dir, count=300000, warmup=1000, rate=1000):
         self.services = SERVICES
@@ -149,27 +228,9 @@ class Runner:
             limits = resources.get("limits", {}) or {}
             self.compose_limits[service] = {key: limits.get(key) for key in ("cpus", "memory")}
         self.runtime["compose_limits"] = self.compose_limits
-        environment = config["services"]["ode"].get("environment", {})
-        expected_settings = {
-            "ODE_ASN1_CODEC_MODE": "ffm",
-            "ODE_FFM_LISTENER_CONCURRENCY": "4",
-            "ODE_FFM_STARTUP_TIMEOUT": "120s",
-            "ODE_FFM_SYNC_COMMITS": "false",
-            "ODE_FFM_RAW_PARTITION_STRATEGY": "round_robin",
-            "ODE_FFM_PRODUCER_LINGER_MS": "0",
-            "ODE_FFM_PRODUCER_COMPRESSION_TYPE": "none",
-        }
-        actual_settings = {key: environment.get(key) for key in expected_settings}
-        self.runtime["ffmlib_settings"] = actual_settings
-        mismatches = [key for key, expected in expected_settings.items()
-                      if str(actual_settings.get(key)).lower() != expected.lower()]
-        self.runtime["ffmlib_producer_guarantees"] = {
-            "acks": "all", "enable_idempotence": True,
-            "confirmed_output_before_raw_ack": True,
-        }
-        if mismatches:
-            raise RuntimeError("Compose FFMLib settings do not match the requested workload: "
-                               + ", ".join(mismatches))
+        # Codec, listener, and producer settings are pinned on the uncapped override.
+        # The base stack still interpolates sample.env, which does not carry the
+        # removed ODE_FFM_PRODUCER_* keys.
 
     def source_identity(self):
         branch = self.command("source-branch", ["git", "branch", "--show-current"]).stdout.strip()
@@ -231,37 +292,11 @@ class Runner:
         if exit_code:
             raise RuntimeError(f"Compose image build failed (exit {exit_code})")
 
-    def make_override(self, directory):
+    def make_override(self, directory, mode="ffm"):
         path = Path(directory) / "uncapped.override.yml"
-        reset = """services:
-  ode:
-    cpus: !reset null
-    mem_limit: !reset null
-    mem_reservation: !reset null
-    memswap_limit: !reset null
-    cpu_quota: !reset null
-    cpu_period: !reset null
-    cpuset: !reset null
-    deploy:
-      resources:
-        limits: !reset null
-  kafka:
-    cpus: !reset null
-    mem_limit: !reset null
-    mem_reservation: !reset null
-    memswap_limit: !reset null
-    cpu_quota: !reset null
-    cpu_period: !reset null
-    cpuset: !reset null
-    deploy:
-      resources:
-        limits: !reset null
-"""
-        path.write_text(reset, encoding="utf-8")
+        path.write_text(with_codec_mode(uncapped_override_text(), mode), encoding="utf-8")
         self.override_path = path
-        result = self.command("validate-uncapped-compose",
-            self.compose("config", "--format", "json", override=True), log_output=False)
-        config = json.loads(result.stdout)
+        config = self.rendered_override()
         checks = {}
         for service in self.services:
             definition = config["services"][service]
@@ -273,6 +308,29 @@ class Runner:
         self.runtime["uncapped_override_config"] = checks
         if any(item["deploy_limits"] or item["direct_limits"] for item in checks.values()):
             raise RuntimeError("temporary Compose override did not remove every configured limit")
+        self.verify_workload_settings(mode, config)
+
+    def rendered_override(self):
+        result = self.command("validate-uncapped-compose",
+            self.compose("config", "--format", "json", override=True), log_output=False)
+        return json.loads(result.stdout)
+
+    def verify_workload_settings(self, mode="ffm", config=None):
+        if config is None:
+            config = self.rendered_override()
+        expected = workload_settings(mode)
+        environment = config["services"]["ode"].get("environment", {})
+        actual = environment_map(environment)
+        self.runtime["ffmlib_settings"] = {key: actual.get(key) for key in expected}
+        if mode == "ffm":
+            self.runtime["ffmlib_producer_guarantees"] = {
+                "acks": "all", "enable_idempotence": True,
+                "confirmed_output_before_raw_ack": True,
+            }
+        mismatches = mismatched_settings(environment, expected)
+        if mismatches:
+            raise RuntimeError("Compose FFMLib settings do not match the requested workload: "
+                               + ", ".join(mismatches))
 
     def wait_healthy(self, service, timeout=240):
         deadline = time.monotonic() + timeout

@@ -15,7 +15,8 @@ import tempfile
 import time
 import concurrent.futures
 from urllib.request import urlopen
-from run_linux_ffmlib_latency import Runner, ROOT, scrub
+from run_linux_ffmlib_latency import (
+    Runner, ROOT, scrub, uncapped_override_text, with_codec_mode, workload_settings)
 
 TYPES = {'bsm':46800, 'map':44920, 'spat':44910, 'tim':47900, 'psm':44940,
          'srm':44930, 'ssm':44900, 'sdsm':44950, 'rtcm':44960, 'rsm':44970}
@@ -151,16 +152,15 @@ def main():
         if adm_ids:
             raise RuntimeError('ADM container already exists; preserve its state before using this helper')
         with tempfile.TemporaryDirectory(prefix='ode-codec-comparison-') as temporary:
-            control.make_override(temporary)
-            uncapping=control.override_path.read_text()
-            control.set_uncapped()
             modes=((args.output_label or ('external4' if args.adm_processes == 4 else 'external')),
                    ) if args.external_only else ('ffm','external')
+            control.make_override(temporary, 'external' if args.external_only else 'ffm')
+            control.set_uncapped()
             for mode in modes:
                 output_mode=mode if isinstance(mode,str) else mode
                 execution_mode='external' if output_mode.startswith('external') else mode
                 override=Path(temporary)/(mode+'.yml')
-                text=uncapping.replace('  ode:\n','  ode:\n    environment:\n      ODE_ASN1_CODEC_MODE: '+execution_mode+'\n',1)
+                text=with_codec_mode(uncapped_override_text(), execution_mode)
                 if execution_mode=='external':
                     config=Path(temporary)/'adm.properties'
                     content=(ROOT/'asn1_codec/config/adm.properties').read_text()
@@ -192,6 +192,7 @@ def main():
 '''
                 override.write_text(text)
                 control.override_path=override
+                control.verify_workload_settings(execution_mode)
                 if execution_mode=='external':
                     verify_codec_partitions()
                     if control.command_stream('start-external-decoder',control.compose('up','-d','--no-deps','adm',override=True),timeout=300):
@@ -236,9 +237,11 @@ def main():
                         runner.runtime['comparison_settings']={'mode':execution_mode,'external_processes':4 if execution_mode=='external' else 0,
                             'target_rate_per_second':args.rate,'measured_count':args.count,'warmup':1000,
                             'ADM_NUMBER_OF_PROCESSES':4 if execution_mode=='external' else None,
-                            'ffm_listeners_per_type':4 if execution_mode=='ffm' else None,
+                            'ffm_listeners_per_type': int(workload_settings()['ODE_FFM_LISTENER_CONCURRENCY']) if execution_mode=='ffm' else None,
                             'external_codec_topic_partitions':topic_evidence.copy() if execution_mode=='external' else None,
-                            'linger_ms':0,'compression':'none','acks':'all','idempotence':True}
+                            'linger_ms': int(workload_settings()['KAFKA_LINGER_MS']),
+                            'compression': workload_settings()['KAFKA_COMPRESSION_TYPE'],
+                            'acks':'all','idempotence':True}
                         for service in runner.services:
                             state=runner.inspect_container(service)
                             verified=runner.uncapped_state(service,state)
