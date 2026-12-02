@@ -88,7 +88,10 @@ services:
       interval: 5s
       timeout: 30s
       retries: 5
-      start_period: 10s
+      # Failures during this window do not mark ode unhealthy. It must cover JVM
+      # startup plus ODE_FFM_STARTUP_TIMEOUT, because raw-topic mode reports health
+      # DOWN until the listeners join. The first success marks ode healthy.
+      start_period: ${ODE_HEALTHCHECK_START_PERIOD:-240s}
     logging:
       options:
         max-size: "10m"
