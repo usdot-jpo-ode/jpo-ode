@@ -284,7 +284,12 @@ public class RawEncodedJsonService {
       String field = parser.currentName();
       JsonToken value = parser.nextToken();
       if ("bytes".equals(field)) {
-        payloadHex = value == JsonToken.VALUE_STRING ? parser.getText() : null;
+        if (value == JsonToken.VALUE_STRING) {
+          payloadHex = parser.getText();
+        } else {
+          payloadHex = null;
+          parser.skipChildren();
+        }
       } else {
         parser.skipChildren();
       }

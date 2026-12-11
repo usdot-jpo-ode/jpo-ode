@@ -688,6 +688,32 @@ class FfmlibRawJsonListenerTest {
     return configured;
   }
 
+  @Test
+  void commitsOffsetWhenQuarantineTopicRejectsRecordAsTooLarge() throws Exception {
+    when(rawService.parseFfmDecodeInput(RAW_JSON, SupportedMessageType.BSM))
+        .thenThrow(new IllegalArgumentException("bad raw payload"));
+    when(quarantineProducer.send(any(ProducerRecord.class)))
+        .thenReturn(CompletableFuture.failedFuture(new RecordTooLargeException("too large")));
+
+    listener.bsm(record, acknowledgment);
+
+    verify(acknowledgment).acknowledge();
+    assertEquals("UP", listener.health().getStatus().getCode());
+  }
+
+  @Test
+  void stoppedListenerStaysDownAfterAnotherRecordSucceeds() throws Exception {
+    listener.markListenerStopped("RawEncodedBSMJsonRouter",
+        "offset_commit_IllegalStateException");
+    when(output.publish(prepared))
+        .thenReturn(CompletableFuture.completedFuture(
+            FfmlibOutputPublisher.PublicationOutcome.PUBLISHED));
+
+    listener.bsm(record, acknowledgment);
+
+    assertEquals("DOWN", listener.health().getStatus().getCode());
+  }
+
   private void invokeListener(AtomicReference<Throwable> failure) {
     try {
       listener.bsm(record, acknowledgment);

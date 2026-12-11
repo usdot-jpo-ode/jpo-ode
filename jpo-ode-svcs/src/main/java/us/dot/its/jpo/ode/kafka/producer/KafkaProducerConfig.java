@@ -8,6 +8,7 @@ import org.apache.kafka.common.serialization.StringSerializer;
 import org.springframework.boot.kafka.autoconfigure.KafkaProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Primary;
 import org.springframework.kafka.annotation.EnableKafka;
 import org.springframework.kafka.core.DefaultKafkaProducerFactory;
 import org.springframework.kafka.core.KafkaTemplate;
@@ -82,6 +83,7 @@ public class KafkaProducerConfig {
    *         additional settings for Confluent-based Kafka setups if applicable.
    */
   @Bean
+  @Primary
   public ProducerFactory<String, String> producerFactory() {
     return new DefaultKafkaProducerFactory<>(buildProducerProperties());
   }
@@ -101,6 +103,7 @@ public class KafkaProducerConfig {
    *         keys and values, facilitating message sending operations in Kafka.
    */
   @Bean
+  @Primary
   public KafkaTemplate<String, String> kafkaTemplate(
       ProducerFactory<String, String> producerFactory, ObjectMapper objectMapper) {
     var template = new InterceptingKafkaTemplate<>(producerFactory,

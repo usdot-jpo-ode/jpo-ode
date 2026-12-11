@@ -39,6 +39,7 @@ public class FfmlibDirectUdpDecoder implements HealthIndicator {
   private final int infrastructureHaltThreshold;
   private final Map<SupportedMessageType, AtomicInteger> consecutiveInfrastructureFailures =
       new ConcurrentHashMap<>();
+  private final Map<SupportedMessageType, Object> typeHealthLocks = new ConcurrentHashMap<>();
   private final Map<String, String> unhealthyTypes = new ConcurrentHashMap<>();
   private final Map<String, Counter> publishFailures = new ConcurrentHashMap<>();
   private final Map<String, Counter> quarantineFailures = new ConcurrentHashMap<>();
@@ -109,43 +110,47 @@ public class FfmlibDirectUdpDecoder implements HealthIndicator {
   private void reject(SupportedMessageType type, String rawTopic,
       Supplier<String> rawJsonOnFailure, RuntimeException error) {
     String category;
-    if (FfmlibFailures.findInfrastructureFailure(error) != null) {
-      category = FfmlibFailures.INFRASTRUCTURE;
-      int consecutive = consecutiveInfrastructureFailures
-          .computeIfAbsent(type, key -> new AtomicInteger()).incrementAndGet();
-      infrastructureQuarantines.computeIfAbsent(type, key -> meters.counter(
-          "ode.ffmlib.infrastructure.quarantined", "type", key.name())).increment();
-      // Check the codec once per threshold-sized run of failures, and stop checking once the type
-      // is DOWN, so a broken codec costs one check and a few log lines rather than a reference
-      // decode and two stack traces per datagram. A codec that still decodes the reference
-      // message is healthy: the inputs are failing.
-      boolean checkCodec = consecutive % infrastructureHaltThreshold == 0
-          && !unhealthyTypes.containsKey(type.name());
-      if (checkCodec && !decoder.codecDecodesReferenceMessage()) {
-        unhealthyTypes.put(type.name(), "infrastructure_failures_" + consecutive);
-        log.error("FFM native decode failed operationally for {} consecutive {} datagrams and the"
-            + " codec cannot decode its reference message; reporting {} DOWN and quarantining"
-            + " later failures without logging each one", consecutive, type, type, error);
-      } else if (consecutive == 1) {
-        log.error("FFM native decode failed operationally for a {} datagram; quarantining it"
-            + " (later consecutive failures are logged at debug)", type, error);
+    synchronized (typeHealthLocks.computeIfAbsent(type, key -> new Object())) {
+      if (FfmlibFailures.findInfrastructureFailure(error) != null) {
+        category = FfmlibFailures.INFRASTRUCTURE;
+        int consecutive = consecutiveInfrastructureFailures
+            .computeIfAbsent(type, key -> new AtomicInteger()).incrementAndGet();
+        infrastructureQuarantines.computeIfAbsent(type, key -> meters.counter(
+            "ode.ffmlib.infrastructure.quarantined", "type", key.name())).increment();
+        // Check the codec once per threshold-sized run of failures, and stop checking once the type
+        // is DOWN, so a broken codec costs one check and a few log lines rather than a reference
+        // decode and two stack traces per datagram. A codec that still decodes the reference
+        // message is healthy: the inputs are failing.
+        boolean checkCodec = consecutive % infrastructureHaltThreshold == 0
+            && !unhealthyTypes.containsKey(type.name());
+        if (checkCodec && !decoder.codecDecodesReferenceMessage()) {
+          unhealthyTypes.put(type.name(), "infrastructure_failures_" + consecutive);
+          log.error("FFM native decode failed operationally for {} consecutive {} datagrams and the"
+              + " codec cannot decode its reference message; reporting {} DOWN and quarantining"
+              + " later failures without logging each one", consecutive, type, type, error);
+        } else if (consecutive == 1) {
+          log.error("FFM native decode failed operationally for a {} datagram; quarantining it"
+              + " (later consecutive failures are logged at debug)", type, error);
+        } else {
+          log.debug("FFM native decode failed operationally for a {} datagram ({} consecutive);"
+              + " quarantining it", type, consecutive, error);
+        }
       } else {
-        log.debug("FFM native decode failed operationally for a {} datagram ({} consecutive);"
-            + " quarantining it", type, consecutive, error);
+        category = FfmlibFailures.category(error, true);
+        // An input error ends the run of operational failures but says nothing about a codec
+        // already reported DOWN; only a decoded datagram clears that.
+        resetConsecutiveFailures(type);
+        log.debug("Quarantining undecodable {} datagram as {}", type, category, error);
       }
-    } else {
-      category = FfmlibFailures.category(error, true);
-      // An input error ends the run of operational failures but says nothing about a codec
-      // already reported DOWN; only a decoded datagram clears that.
-      resetConsecutiveFailures(type);
-      log.debug("Quarantining undecodable {} datagram as {}", type, category, error);
     }
     quarantine(rawTopic, rawJsonOnFailure, category);
   }
 
   private void recordSuccess(SupportedMessageType type) {
-    resetConsecutiveFailures(type);
-    unhealthyTypes.remove(type.name());
+    synchronized (typeHealthLocks.computeIfAbsent(type, key -> new Object())) {
+      resetConsecutiveFailures(type);
+      unhealthyTypes.remove(type.name());
+    }
   }
 
   private void resetConsecutiveFailures(SupportedMessageType type) {

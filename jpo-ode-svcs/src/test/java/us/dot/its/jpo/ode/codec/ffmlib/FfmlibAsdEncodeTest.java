@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -25,6 +26,7 @@ class FfmlibAsdEncodeTest {
 
   @Test
   void encodesAndDecodesTimAsd() throws Exception {
+    assumeTrue(Files.exists(ASD_FIXTURE), "asn1_codec ASD fixture is not checked out");
     Path library = FfmlibNativeTestSupport.requireLibraryOrSkip();
     FfmlibProperties properties = new FfmlibProperties();
     MessageFrameCodec nativeCodec = new MessageFrameCodec(properties.getTextBufferSize(),
@@ -54,6 +56,7 @@ class FfmlibAsdEncodeTest {
 
   @Test
   void invalidAsdDoesNotProduceEncodedOutput() throws Exception {
+    assumeTrue(Files.exists(ASD_FIXTURE), "asn1_codec ASD fixture is not checked out");
     Path library = FfmlibNativeTestSupport.requireLibraryOrSkip();
     FfmlibProperties properties = new FfmlibProperties();
     MessageFrameCodec nativeCodec = new MessageFrameCodec(properties.getTextBufferSize(),

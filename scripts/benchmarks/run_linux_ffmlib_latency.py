@@ -612,7 +612,7 @@ class Runner:
             self.runtime["restore"]["services_healthy"] = not unhealthy
             if unhealthy:
                 self.runtime["restore"]["health_errors"] = unhealthy
-            self.runtime["restore"]["success"] = True
+            self.runtime["restore"]["success"] = not unhealthy
         except Exception as error:
             self.runtime["restore"]["errors"].append(
                 f"{type(error).__name__}: {scrub(str(error))}")
@@ -648,7 +648,7 @@ class Runner:
                 self.runtime["restore"]["services_healthy"] = not unhealthy
                 if unhealthy:
                     self.runtime["restore"]["health_errors"] = unhealthy
-                self.runtime["restore"]["success"] = True
+                self.runtime["restore"]["success"] = not unhealthy
             except Exception as fallback_error:
                 self.runtime["restore"]["errors"].append(
                     f"fallback {type(fallback_error).__name__}: {scrub(str(fallback_error))}")

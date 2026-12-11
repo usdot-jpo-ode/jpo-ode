@@ -144,6 +144,7 @@ def main():
         raise KeyboardInterrupt('interrupted; restoring original deployment')
     signal.signal(signal.SIGTERM,interrupted)
     signal.signal(signal.SIGINT,interrupted)
+    created_adm = False
     try:
         control.source_identity();control.vm_capacity();control.compose_config()
         control.check_original_stack()
@@ -182,7 +183,7 @@ def main():
       resources:
         limits: !reset null
     environment:
-      ACM_NUMBER_OF_PROCESSES: "4"
+      ACM_NUMBER_OF_PROCESSES: "'''+str(args.adm_processes)+'''"
       ACM_CONFIG_FILE: benchmark-adm.properties
     entrypoint: ["/asn1_codec/run_acm.sh"]
     command: []
@@ -195,6 +196,7 @@ def main():
                 control.verify_workload_settings(execution_mode)
                 if execution_mode=='external':
                     verify_codec_partitions()
+                    created_adm = True
                     if control.command_stream('start-external-decoder',control.compose('up','-d','--no-deps','adm',override=True),timeout=300):
                         raise RuntimeError('external decoder failed to start')
                 if mode != 'ffm' and control.command_stream('set-mode-'+mode,control.compose('up','-d','--no-deps','--force-recreate','ode',override=True),timeout=600):
@@ -207,10 +209,11 @@ def main():
                     processes=control.command('adm-supervisor-status',[
                         'docker','exec',state['id'],'supervisorctl','status'],log_output=True).stdout
                     running=sum(bool(re.search(r'\bRUNNING\b',line)) for line in processes.splitlines())
-                    if running != 4:
-                        raise RuntimeError(f'ADM started {running} worker processes; expected 4')
+                    if running != args.adm_processes:
+                        raise RuntimeError(f'ADM started {running} worker processes; expected {args.adm_processes}')
+                    ode_id=control.inspect_container('ode')['id']
                     health=control.command('ode-readiness',[
-                        'docker','exec','usdot-jpo-ode-ode-1','sh','-c',
+                        'docker','exec',ode_id,'sh','-c',
                         'curl -sS http://localhost:8080/actuator/health'],log_output=False).stdout
                     if '"status":"UP"' not in health.replace(' ',''):
                         raise RuntimeError('ODE actuator health is not UP before workload')
@@ -259,9 +262,10 @@ def main():
         print(control.runtime['setup_or_execution_failure'],flush=True)
         raise
     finally:
-        # Always remove the temporary external decoder and restore the FFM stack and caps.
+        # Remove the temporary external decoder only if this run created it, then restore the FFM stack and caps.
         try:
-            control.command('remove-temporary-adm',control.compose('rm','--stop','--force','adm'))
+            if created_adm:
+                control.command('remove-temporary-adm',control.compose('rm','--stop','--force','adm'))
         finally:
             control.override_path=None
             control.restore();control._write_runtime();control.close()

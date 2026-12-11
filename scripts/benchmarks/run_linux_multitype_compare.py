@@ -56,8 +56,12 @@ def topology_topics(label):
 
 
 def scrub(text):
-    text = re.sub(r"(?i)(password|passwd|token|secret|authorization)([=: ]+)\S+",
-                  r"\1\2[REDACTED]", text)
+    # Redact key=value, key: value, and JSON "KEY": "value" credential pairs.
+    text = re.sub(
+        r'(?i)("?[a-z0-9_.-]*(?:password|passwd|token|secret|authorization|api_?key|confluent_key)"?\s*[=:]\s*"?)([^"\s,}]+)',
+        r"\1[REDACTED]",
+        text,
+    )
     return re.sub(r"(https?://)[^/@\s]+:[^/@\s]+@", r"\1[REDACTED]@", text)
 
 
@@ -246,11 +250,11 @@ class Harness:
             "corpus_evidence": args.corpus_evidence,
             "sample_errors": [], "runs": {}, "restore": {"compose_down": False}}
 
-    def call(self, name, cmd, *, env=None, timeout=None, check=True):
+    def call(self, name, cmd, *, env=None, timeout=None, check=True, log_output=True):
         result = subprocess.run(cmd, cwd=ROOT, env=env or self.base_env,
                                 text=True, capture_output=True, timeout=timeout)
         self.log.write(f"\n[{name}] exit={result.returncode}\n")
-        if result.stdout:
+        if log_output and result.stdout:
             self.log.write(scrub(result.stdout))
         if result.stderr:
             self.log.write(scrub(result.stderr))
@@ -372,7 +376,7 @@ class Harness:
         path.write_text(text)
         self.override = path
         self.call("compose-config-check", self.compose("config", "--format", "json"),
-                  check=True)
+                  check=True, log_output=False)
 
     def vm_capacity(self):
         cpus = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count()
@@ -610,9 +614,16 @@ class Harness:
                 self.runtime["runs"][name]["exit_code"] = codes[name]
             return codes
         except BaseException:
-            for process, _ in processes.values():
+            for process, stream in processes.values():
                 if process.poll() is None:
                     process.terminate()
+            for process, stream in processes.values():
+                try:
+                    process.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait(timeout=5)
+                stream.close()
             raise
         finally:
             sampler_done.set(); sampler.join(timeout=10)
@@ -732,6 +743,11 @@ def main():
     ]
     if args.only:
         modes = [mode for mode in modes if mode[0] == args.only]
+
+    def handle_sigterm(_signum, _frame):
+        raise KeyboardInterrupt("terminated by SIGTERM")
+
+    signal.signal(signal.SIGTERM, handle_sigterm)
     try:
         manifests = load_comparison_status(root, {mode[0] for mode in modes})
     except ValueError as error:
@@ -797,7 +813,7 @@ def main():
                 topology = {}
                 for topic in topology_topics(label):
                     result = harness.call("topic-"+topic, ["docker", "exec", kafka,
-                        "/opt/bitnami/kafka/bin/kafka-topics.sh", "--bootstrap-server", "localhost:9092",
+                        "/opt/bitnami/kafka/bin/kafka-topics.sh", "--bootstrap-server", "kafka:9094",
                         "--describe", "--topic", topic], check=False)
                     match = re.search(r"PartitionCount:\s*(\d+)", result.stdout)
                     topology[topic] = int(match.group(1)) if match else None

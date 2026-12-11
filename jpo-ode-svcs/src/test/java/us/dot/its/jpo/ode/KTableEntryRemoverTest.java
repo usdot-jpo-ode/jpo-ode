@@ -85,4 +85,25 @@ class KTableEntryRemoverTest {
     assertEquals(3, lookups.get());
     assertTrue(tombstoned.isEmpty());
   }
+
+  @Test
+  void catchesSynchronousTombstoneExceptionsWithoutBreakingScheduler() throws Exception {
+    CountDownLatch secondRemoved = new CountDownLatch(1);
+    KTableEntryRemover remover = new KTableEntryRemover(
+        key -> "{\"metadata\":{}}",
+        key -> {
+          if ("stream-fail".equals(key)) {
+            throw new IllegalStateException("producer closed");
+          }
+          tombstoned.add(key);
+          secondRemoved.countDown();
+        },
+        scheduler, 1, 3);
+
+    remover.removeWhenStored("stream-fail");
+    remover.removeWhenStored("stream-ok");
+
+    assertTrue(secondRemoved.await(5, TimeUnit.SECONDS));
+    assertEquals(List.of("stream-ok"), tombstoned);
+  }
 }

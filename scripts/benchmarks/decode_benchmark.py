@@ -248,7 +248,8 @@ def validation_errors(expected_ids, raw, output, send_times, duplicate_raw, dupl
 
 def scrape_ffm_metrics(url, topic):
     """Read confirmation latency and raw/output/offset in-flight metrics."""
-    text = urlopen(url, timeout=5).read().decode("utf-8")
+    with urlopen(url, timeout=5) as response:
+        text = response.read().decode("utf-8")
     buckets, pending_output = parse_ffmlib_metrics(text, topic)
     pending_raw, pending_commits = parse_outstanding_metrics(text)
     return MetricSnapshot(buckets, pending_output, pending_raw, pending_commits,
@@ -614,8 +615,14 @@ def main():
             except Exception as error:
                 quiet_health_ok = False
                 health_error = f"{type(error).__name__}: {error}"
-            latest_metrics = scrape_ffm_metrics(args.metrics_url, args.json_topic) \
-                if args.mode == "ffm" else empty_metric_snapshot()
+            if args.mode == "ffm":
+                try:
+                    latest_metrics = scrape_ffm_metrics(args.metrics_url, args.json_topic)
+                except Exception as error:
+                    quiet_health_ok = False
+                    health_error = f"metrics scrape failed: {type(error).__name__}: {error}"
+            else:
+                latest_metrics = empty_metric_snapshot()
             quiet_ok = quiet_period.observe(time.monotonic(), is_drained, quiet_health_ok,
                 latest_metrics, args.mode == "ffm", watermarks != last_watermarks,
                 expect_raw=expect_raw, expect_commits=expect_commits)

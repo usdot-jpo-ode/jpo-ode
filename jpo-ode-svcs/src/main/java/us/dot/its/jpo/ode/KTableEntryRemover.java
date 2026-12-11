@@ -65,7 +65,11 @@ final class KTableEntryRemover {
           e.getMessage());
     }
     if (value != null) {
-      tombstone.accept(key);
+      try {
+        tombstone.accept(key);
+      } catch (RuntimeException e) {
+        log.warn("Failed to submit k-table tombstone for key {}: {}", key, e.getMessage());
+      }
       return;
     }
     if (poll >= maxPolls) {

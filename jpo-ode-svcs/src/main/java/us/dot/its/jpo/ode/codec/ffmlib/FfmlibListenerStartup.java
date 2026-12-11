@@ -116,13 +116,15 @@ public class FfmlibListenerStartup implements ApplicationRunner {
                 + " redelivery covers {}", listenerId, error.getClass().getSimpleName(), offsets);
           } else if (error != null) {
             rawJsonListener.recordCommitFailure(listenerId, error);
+            rawJsonListener.markListenerStopped(listenerId,
+                "offset_commit_" + error.getClass().getSimpleName());
             log.error("Stopping FFM listener {} after offset commit failure for {}", listenerId,
                 offsets);
             container.stop(() -> log.info("Stopped FFM listener {} after commit failure",
                 listenerId));
           }
         });
-        AssignmentTracker tracker = new AssignmentTracker(listenerConcurrency);
+        AssignmentTracker tracker = new AssignmentTracker(listenerConcurrency, rawJsonListener);
         containerProperties.setConsumerRebalanceListener(tracker);
         assignments.put(listenerId, tracker);
         started.add(container);
@@ -170,10 +172,12 @@ public class FfmlibListenerStartup implements ApplicationRunner {
 
   private static final class AssignmentTracker implements ConsumerAwareRebalanceListener {
     private final int expectedConsumers;
+    private final FfmlibRawJsonListener rawJsonListener;
     private final Set<Consumer<?, ?>> assignedConsumers = ConcurrentHashMap.newKeySet();
 
-    private AssignmentTracker(int expectedConsumers) {
+    private AssignmentTracker(int expectedConsumers, FfmlibRawJsonListener rawJsonListener) {
       this.expectedConsumers = expectedConsumers;
+      this.rawJsonListener = rawJsonListener;
     }
 
     @Override
@@ -181,6 +185,17 @@ public class FfmlibListenerStartup implements ApplicationRunner {
       // An empty assignment is a successful group join when all topic partitions are owned by
       // other ODE instances. The callback, rather than a nonempty partition list, is readiness.
       assignedConsumers.add(consumer);
+    }
+
+    @Override
+    public void onPartitionsRevokedBeforeCommit(Consumer<?, ?> consumer,
+        Collection<TopicPartition> partitions) {
+      rawJsonListener.clearPartitionState(partitions);
+    }
+
+    @Override
+    public void onPartitionsLost(Consumer<?, ?> consumer, Collection<TopicPartition> partitions) {
+      rawJsonListener.clearPartitionState(partitions);
     }
 
     private boolean isReady() {

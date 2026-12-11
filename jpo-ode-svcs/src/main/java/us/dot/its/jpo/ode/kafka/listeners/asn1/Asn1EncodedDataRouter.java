@@ -154,7 +154,7 @@ public class Asn1EncodedDataRouter {
     awaitKafkaSends(sendFutures);
   }
 
-  /** Consumes AEM output, including the external ASD second pass in FFM mode. */
+  /** Consumes external AEM encoder output from {@code topic.Asn1EncoderOutput}. */
   @KafkaListener(id = "Asn1EncodedDataRouter", topics = "${ode.kafka.topics.asn1.encoder-output}")
   public void listen(ConsumerRecord<String, String> record)
       throws XmlUtilsException, JsonProcessingException, Asn1EncodedDataRouterException {
@@ -554,12 +554,12 @@ public class Asn1EncodedDataRouter {
     long deadline = System.nanoTime() + waitBudgetNanos;
     for (CompletableFuture<SendResult<String, String>> sendFuture : sendFutures) {
       long remainingNanos = deadline - System.nanoTime();
-      if (remainingNanos <= 0) {
+      if (remainingNanos <= 0 && !sendFuture.isDone()) {
         throw new Asn1EncodedDataRouterException(
             "Timed out waiting for Kafka publications after encoding.");
       }
       try {
-        sendFuture.get(remainingNanos, TimeUnit.NANOSECONDS);
+        sendFuture.get(Math.max(0, remainingNanos), TimeUnit.NANOSECONDS);
       } catch (InterruptedException e) {
         Thread.currentThread().interrupt();
         throw new Asn1EncodedDataRouterException(

@@ -55,6 +55,14 @@ class Asn1EncodedDataRouterDeliveryTest {
     assertTrue(second.complete(mockSendResult()), "the timed-out future remains completable");
   }
 
+  @Test
+  void doesNotTimeOutAlreadyCompletedFutureWhenBudgetElapsed() throws Exception {
+    CompletableFuture<SendResult<String, String>> completed =
+        CompletableFuture.completedFuture(mockSendResult());
+
+    router().awaitKafkaSends(List.of(completed), 0L);
+  }
+
   private static Asn1EncodedDataRouter router() {
     Asn1CodecModeProperties mode = new Asn1CodecModeProperties();
     mode.setCodecMode(Asn1CodecModeProperties.CodecMode.ffm);

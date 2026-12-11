@@ -149,7 +149,7 @@ public class TimDepositController {
    * @return The request completion status
    * @throws JsonProcessingException if there is an error processing the JSON
    */
-  public synchronized ResponseEntity<String> depositTim(String jsonString, RequestVerb verb) {
+  public ResponseEntity<String> depositTim(String jsonString, RequestVerb verb) {
     if (null == jsonString || jsonString.isEmpty()) {
       String errMsg = "Empty request.";
       log.error(errMsg);
@@ -238,8 +238,8 @@ public class TimDepositController {
           .body(JsonUtils.jsonKeyValue(ERRSTR, errMsg));
     }
     // Set a unique serial ID for the ODE TIM message
-    serialIdJ2735 = serialIdJ2735.nextSerialId();
-    timMetadata.setSerialId(serialIdJ2735);
+    SerialId requestSerialId = nextSerialId();
+    timMetadata.setSerialId(requestSerialId);
 
     // Craft ASN-encodable TIM
     ObjectNode encodableTid;
@@ -272,7 +272,7 @@ public class TimDepositController {
     String obfuscatedJ2735Tim;
     OdeMessageFrameData odeTimMessageFrameData;
     try {
-      xmlMsg = TimTransmogrifier.convertToXml(null, encodableTid, timMetadata, serialIdJ2735);
+      xmlMsg = TimTransmogrifier.convertToXml(null, encodableTid, timMetadata, requestSerialId);
       log.debug("XML representation: {}", xmlMsg);
 
       // Convert XML into ODE TIM JSON object and obfuscate RSU password
@@ -321,13 +321,13 @@ public class TimDepositController {
     try {
       if (asn1CodecMode.isFfm()) {
         var initialTimSendFuture = kafkaTemplate.send(
-            jsonTopics.getTim(), serialIdJ2735.getStreamId(), obfuscatedJ2735Tim);
+            jsonTopics.getTim(), requestSerialId.getStreamId(), obfuscatedJ2735Tim);
         asn1EncodedDataRouter.processEncodedAsn1XmlWithPublishedTim(
             encodedXml, obfuscatedJ2735Tim, initialTimSendFuture);
       } else {
         // External mode keeps its existing fire-and-forget Kafka publication flow.
-        kafkaTemplate.send(jsonTopics.getTim(), serialIdJ2735.getStreamId(), obfuscatedJ2735Tim);
-        kafkaTemplate.send(asn1CoderTopics.getEncoderInput(), serialIdJ2735.getStreamId(), xmlMsg);
+        kafkaTemplate.send(jsonTopics.getTim(), requestSerialId.getStreamId(), obfuscatedJ2735Tim);
+        kafkaTemplate.send(asn1CoderTopics.getEncoderInput(), requestSerialId.getStreamId(), xmlMsg);
       }
     } catch (Exception e) {
       String errMsg = "Error publishing or routing TIM after encoding: " + e.getMessage();
@@ -338,6 +338,11 @@ public class TimDepositController {
 
     INGEST_MONITOR.incrementTotalMessagesReceived();
     return ResponseEntity.status(HttpStatus.OK).body(JsonUtils.jsonKeyValue(SUCCESS, "true"));
+  }
+
+  private synchronized SerialId nextSerialId() {
+    serialIdJ2735 = serialIdJ2735.nextSerialId();
+    return serialIdJ2735;
   }
 
   /**

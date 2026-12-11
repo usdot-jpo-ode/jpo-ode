@@ -6,17 +6,19 @@ import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
 import java.time.Duration;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.stereotype.Component;
 
 /** Tracks async FFM offset-commit requests so shutdown and benchmarks can verify drain. */
 @Component
+@Conditional(FfmlibUdpRoutingConditions.RawTopic.class)
 public class FfmlibCommitTracker {
 
   private final AtomicInteger inFlight = new AtomicInteger();
-  private final ConcurrentHashMap<Thread, ConcurrentLinkedQueue<Long>> startsByThread =
+  private final ConcurrentHashMap<Thread, ConcurrentLinkedDeque<Long>> startsByThread =
       new ConcurrentHashMap<>();
   private final Timer completion;
   private final Counter failures;
@@ -39,8 +41,8 @@ public class FfmlibCommitTracker {
   /** Marks a commit request before acknowledging the corresponding input record. */
   public void beginCommit() {
     inFlight.incrementAndGet();
-    startsByThread.computeIfAbsent(Thread.currentThread(), ignored -> new ConcurrentLinkedQueue<>())
-        .add(System.nanoTime());
+    startsByThread.computeIfAbsent(Thread.currentThread(), ignored -> new ConcurrentLinkedDeque<>())
+        .addLast(System.nanoTime());
   }
 
   /** Configures whether acknowledgement returns only after the broker confirms the commit. */
@@ -57,28 +59,28 @@ public class FfmlibCommitTracker {
 
   /** Records async commit completion and releases its in-flight slot. */
   public void completeCommit(Exception error) {
-    Long startedNanos = removeStartForCurrentThread();
+    if (error != null) {
+      failures.increment();
+    }
+    Long startedNanos = removeStartForCurrentThread(false);
     if (startedNanos == null) {
       return;
     }
     completion.record(System.nanoTime() - startedNanos, TimeUnit.NANOSECONDS);
-    if (error != null) {
-      failures.increment();
-    }
     inFlight.decrementAndGet();
   }
 
-  /** Removes a pending metric sample if an immediate acknowledgement cannot be issued. */
+  /** Removes the most recent pending sample if an immediate acknowledgement cannot be issued. */
   public void cancelCommit() {
-    if (removeStartForCurrentThread() != null) {
+    if (removeStartForCurrentThread(true) != null) {
       inFlight.decrementAndGet();
       failures.increment();
     }
   }
 
-  private Long removeStartForCurrentThread() {
-    ConcurrentLinkedQueue<Long> starts = startsByThread.get(Thread.currentThread());
-    Long startedNanos = starts == null ? null : starts.poll();
+  private Long removeStartForCurrentThread(boolean newest) {
+    ConcurrentLinkedDeque<Long> starts = startsByThread.get(Thread.currentThread());
+    Long startedNanos = starts == null ? null : (newest ? starts.pollLast() : starts.pollFirst());
     if (startedNanos == null) {
       return null;
     }

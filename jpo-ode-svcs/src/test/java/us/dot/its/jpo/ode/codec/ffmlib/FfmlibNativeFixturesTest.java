@@ -77,13 +77,7 @@ class FfmlibNativeFixturesTest {
 
   @Test
   void decodesAndMapsUdpFixturesWithTheNativeLibrary() throws Exception {
-    Path nativeLibrary;
-    try {
-      nativeLibrary = FfmlibNativeLibraryLoader.resolve("");
-    } catch (IllegalStateException missing) {
-      assumeTrue(false, "FFMLib native library is unavailable on this platform");
-      return;
-    }
+    Path nativeLibrary = FfmlibNativeTestSupport.requireLibraryOrSkip();
 
     FfmlibProperties properties = new FfmlibProperties();
     properties.setNativeLibraryPath(nativeLibrary.toString());

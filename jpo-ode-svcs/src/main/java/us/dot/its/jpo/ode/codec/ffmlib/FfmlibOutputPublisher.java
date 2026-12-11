@@ -10,6 +10,7 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -62,6 +63,7 @@ public class FfmlibOutputPublisher {
       return result;
     }
     inFlight.incrementAndGet();
+    AtomicBoolean finished = new AtomicBoolean(false);
     try {
       produced(message.topic()).increment();
       String originIp = message.metadata().getOriginIp();
@@ -71,9 +73,9 @@ public class FfmlibOutputPublisher {
             "rsu_ip", originIp).increment();
       }
       output.send(message.topic(), message.key(), message.json())
-          .whenComplete((sent, error) -> finish(message, start, result, error));
+          .whenComplete((sent, error) -> finish(message, start, result, error, finished));
     } catch (RuntimeException error) {
-      finish(message, start, result, error);
+      finish(message, start, result, error, finished);
     }
     return result;
   }
@@ -104,7 +106,10 @@ public class FfmlibOutputPublisher {
   }
 
   private void finish(PreparedDecodedMessage message, long start,
-      CompletableFuture<PublicationOutcome> result, Throwable error) {
+      CompletableFuture<PublicationOutcome> result, Throwable error, AtomicBoolean finished) {
+    if (!finished.compareAndSet(false, true)) {
+      return;
+    }
     inFlight.decrementAndGet();
     if (error == null) {
       confirmations.computeIfAbsent(message.topic(), topic -> Timer.builder(

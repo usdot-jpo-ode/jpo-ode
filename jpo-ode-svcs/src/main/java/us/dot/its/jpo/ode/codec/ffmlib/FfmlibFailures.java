@@ -48,7 +48,7 @@ final class FfmlibFailures {
     if (decodedMapping && jsonProcessing) {
       return "mapping_failure";
     }
-    return error instanceof JsonProcessingException ? "malformed_json" : "malformed_payload";
+    return jsonProcessing ? "malformed_json" : "malformed_payload";
   }
 
   /**
@@ -78,9 +78,14 @@ final class FfmlibFailures {
    * @return true for rebalance and retriable commit failures
    */
   static boolean isTransientCommitFailure(Exception error) {
-    return error instanceof RetriableException
-        || error instanceof RebalanceInProgressException
-        || error instanceof CommitFailedException;
+    for (Throwable cause : causes(error)) {
+      if (cause instanceof RetriableException
+          || cause instanceof RebalanceInProgressException
+          || cause instanceof CommitFailedException) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private static Iterable<Throwable> causes(Throwable error) {

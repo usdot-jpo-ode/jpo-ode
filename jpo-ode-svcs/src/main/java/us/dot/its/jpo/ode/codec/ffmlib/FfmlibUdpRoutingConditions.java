@@ -34,8 +34,11 @@ public final class FfmlibUdpRoutingConditions {
   }
 
   private static boolean matchesRouting(ConditionContext context, UdpRouting routing) {
+    if (Asn1CodecModeConditions.codecMode(context) != CodecMode.ffm) {
+      return false;
+    }
     UdpRouting configured = Binder.get(context.getEnvironment())
         .bind("ode.ffmlib.udp-routing", UdpRouting.class).orElse(UdpRouting.RAW_TOPIC);
-    return Asn1CodecModeConditions.codecMode(context) == CodecMode.ffm && configured == routing;
+    return configured == routing;
   }
 }

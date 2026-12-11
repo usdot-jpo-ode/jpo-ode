@@ -61,7 +61,7 @@ Every message is decoded by one of the paths below. `ODE_ASN1_CODEC_MODE` choose
 | ADM External (default) | `ODE_ASN1_CODEC_MODE=external` | asn1_codec ACM (ADM), through the `Asn1DecoderInput` and `Asn1DecoderOutput` topics | External ACM process | Kafka consumer offsets. ODE writes no dead-letter records on this path. |
 | FFM Raw-topic | `ODE_ASN1_CODEC_MODE=ffm`, `ODE_FFM_UDP_ROUTING=raw-topic` (default) | `FfmlibDecodeService`, called by `FfmlibRawJsonListener` | ODE process | At least once. The raw offset is committed after the decoded JSON is confirmed. |
 | FFM Direct | `ODE_ASN1_CODEC_MODE=ffm`, `ODE_FFM_UDP_ROUTING=direct` | `FfmlibDecodeService`, called by `FfmlibDirectUdpDecoder` | UDP receiver thread | At most once. Nothing waits for Kafka confirmation. |
-| FFM log import | `ODE_ASN1_CODEC_MODE=ffm` | `FfmlibDecodeService`, called by `LogFileToAsn1CodecPublisher` | ODE process | A failed record moves the whole file to the failed-file path. |
+| FFM log import | `ODE_ASN1_CODEC_MODE=ffm` | `FfmlibDecodeService`, called by `LogFileToAsn1CodecPublisher` | ODE process | Undecodable records are skipped and logged; publication failure or a broken codec moves the file to `failed/`. |
 | ADM External log import | `ODE_ASN1_CODEC_MODE=external` | asn1_codec ACM, through the raw topic | External ACM process | As for the ADM External receiver path. |
 
 All three FFM paths publish the decoded JSON through `FfmlibOutputPublisher`.
@@ -83,7 +83,7 @@ Used by the UDP receivers in `ffm` mode with `ODE_FFM_UDP_ROUTING=raw-topic`, wh
 3. The listener parses the raw record and calls `FfmlibDecodeService`, which decodes the UPER payload in process (UPER to JER to JSON).
 4. The listener publishes the JSON to `Ode*Json` through `FfmlibOutputPublisher` and waits for Kafka to confirm the send. It allows at most three sends within a 30-second budget and commits the raw offset only after the confirmation.
 5. The listener copies malformed, unsupported and serialization failures to `dlq.<raw topic>` (for example, `dlq.OdeRawEncodedBSMJson`) with the original key and value and failure headers. The raw offset is committed once that write is confirmed.
-6. Operational native failures (buffer capacity, output encoding, missing codec) are quarantined with `failure-category=infrastructure`. After `ODE_FFM_INFRA_HALT_THRESHOLD` consecutive failures (default 3), that type's listener stops and reports unhealthy.
+6. Operational native failures (buffer capacity, output encoding, missing codec) are quarantined with `failure-category=infrastructure`. After `ODE_FFM_INFRA_HALT_THRESHOLD` consecutive failures (default 3), the listener decodes a built-in reference message: if that also fails, that type's listener stops and reports unhealthy; otherwise it quarantines the record and continues.
 7. The downstream consumers of `Ode*Json` are unchanged.
 
 ### FFM Direct
@@ -95,10 +95,10 @@ Used by the UDP receivers in `ffm` mode with `ODE_FFM_UDP_ROUTING=direct`. No ra
 
 ### FFM log import
 Used for offloaded files in `ffm` mode. All ten message types can be imported.
-1. `FileUploadController` writes the log file. `ImporterDirectoryWatcher` scans the directory every second and hands each file to `LogFileToAsn1CodecPublisher`.
+1. `FileUploadController` writes the log file. `ImporterDirectoryWatcher` scans the directory every 5 seconds (configurable via `ode.file-importer.time-period`) and hands each file to `LogFileToAsn1CodecPublisher`.
 2. Driver alerts still go to `OdeDriverAlertJson`.
 3. Every other record goes straight to `FfmlibDecodeService`, which decodes it and publishes it to `Ode*Json` through `FfmlibOutputPublisher`. It does not pass through a raw topic or the ACM.
-4. If a record fails, the file moves to the failed-file path and its remaining records are not published. Records published before the failure stay visible. Reimporting the whole file publishes that prefix again.
+4. Undecodable records are skipped, logged, and counted in `ode.ffmlib.decode.failures`, and the rest of the file is still published. A Kafka publication failure, or an operational failure when the codec also fails its reference message, moves the file to the failed-file path; records already published remain visible.
 
 ### ADM External log import
 Used for offloaded files in `external` mode.
@@ -331,9 +331,9 @@ Used when `ODE_FFM_UDP_ROUTING=direct`. No raw-topic consumers are started. Draw
 ### FFM log import decoding
 Drawn in orange in the [ODE Decoding Data Flow](ODE%20Decoding%20Data%20Flow.drawio.png) diagram.
 1. The [FileUploadController](/jpo-ode-svcs/src/main/java/us/dot/its/jpo/ode/upload/FileUploadController.java) writes the log file to the uploads directory, as in `external` mode.
-2. The [ImporterDirectoryWatcher](/jpo-ode-svcs/src/main/java/us/dot/its/jpo/ode/importer/ImporterDirectoryWatcher.java) scans the directory every second and passes each file to the [LogFileToAsn1CodecPublisher](/jpo-ode-svcs/src/main/java/us/dot/its/jpo/ode/coder/stream/LogFileToAsn1CodecPublisher.java).
+2. The [ImporterDirectoryWatcher](/jpo-ode-svcs/src/main/java/us/dot/its/jpo/ode/importer/ImporterDirectoryWatcher.java) scans the directory every 5 seconds and passes each file to the [LogFileToAsn1CodecPublisher](/jpo-ode-svcs/src/main/java/us/dot/its/jpo/ode/coder/stream/LogFileToAsn1CodecPublisher.java).
 3. Driver alerts are published to `OdeDriverAlertJson` as before. Every other record is decoded by the FfmlibDecodeService and published directly to its `Ode*Json` topic through the FfmlibOutputPublisher. It does not pass through a raw topic or the ACM.
-4. If a record fails, the file moves to the failed-file path and its remaining records are not published. The records published before the failure remain visible.
+4. Undecodable records are skipped and logged while the rest of the file is still published. A publication failure, or an operational failure when the codec also fails its reference message, moves the file to the failed-file path; records already published remain visible.
 
 ### FFM TIM deposit encoding
 Drawn in orange in the [ODE Encoding Data Flow](ODE%20Encoding%20Data%20Flow.drawio.png) diagram. Both FFM routing settings use this path.
@@ -363,7 +363,7 @@ Each type has its own listener, direct decoder path, raw topic, decoded topic, a
 ### FFM Delivery and Failures
 - The raw-topic route delivers at least once, and the direct route delivers at most once. If the ODE stops after the decoded output is confirmed but before the raw offset is committed, the record is decoded and published again on restart.
 - The `dlq.` topics keep records for seven days by default. ODE does not replay them. Republish a record to its raw topic deliberately after you investigate it.
-- A native failure that is not caused by the input (for example, a buffer that is too small or a missing codec) is quarantined with `failure-category=infrastructure`. After `ODE_FFM_INFRA_HALT_THRESHOLD` consecutive failures (default 3), that type's listener stops and reports unhealthy. The direct route reports DOWN for that type but keeps receiving datagrams.
+- A native failure that is not caused by the input (for example, a buffer that is too small or a missing codec) is quarantined with `failure-category=infrastructure`. After `ODE_FFM_INFRA_HALT_THRESHOLD` consecutive failures (default 3), ODE decodes a built-in reference message: if that also fails, the raw-topic listener stops and reports unhealthy, and the direct route reports DOWN for that type while continuing to receive datagrams; otherwise the record is quarantined and decoding continues.
 - To roll back, set `ODE_ASN1_CODEC_MODE=external`. The external routers resume from the same raw-topic consumer groups. When you switch from direct routing with raw publishing back to raw-topic or external routing, reset those groups to the latest offsets, or wait for the raw topic retention to expire, to avoid decoding the retained raw records a second time.
 
 For the full FFM settings, see the [User Guide](../UserGuide.md).

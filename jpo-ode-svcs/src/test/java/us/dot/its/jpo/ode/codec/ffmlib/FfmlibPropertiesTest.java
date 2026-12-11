@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.time.Duration;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.context.properties.bind.Binder;
@@ -46,6 +47,22 @@ class FfmlibPropertiesTest {
   void bindsRawTopicRoutingFromItsDocumentedValue() {
     assertEquals(UdpRouting.RAW_TOPIC,
         bind(Map.of("ode.ffmlib.udp-routing", "raw-topic")).getUdpRouting());
+  }
+
+  @Test
+  void validatesNullRoutingZeroConcurrencyAndNonPositiveStartupTimeout() {
+    FfmlibProperties nullRouting = new FfmlibProperties();
+    nullRouting.setUdpRouting(null);
+    nullRouting.setRawPublish(false);
+    assertThrows(IllegalStateException.class, nullRouting::validate);
+
+    FfmlibProperties zeroConcurrency = new FfmlibProperties();
+    zeroConcurrency.setListenerConcurrency(0);
+    assertThrows(IllegalStateException.class, zeroConcurrency::validate);
+
+    FfmlibProperties zeroTimeout = new FfmlibProperties();
+    zeroTimeout.setStartupTimeout(Duration.ZERO);
+    assertThrows(IllegalStateException.class, zeroTimeout::validate);
   }
 
   private static FfmlibProperties bind(Map<String, String> values) {

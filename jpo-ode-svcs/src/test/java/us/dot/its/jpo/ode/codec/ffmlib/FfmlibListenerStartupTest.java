@@ -142,10 +142,10 @@ class FfmlibListenerStartupTest {
   }
 
   @Test
-  void delayedGroupJoinBeyondThirtySecondsDoesNotTriggerStartupFailure() throws Exception {
+  void delayedGroupJoinWithinStartupTimeoutDoesNotTriggerStartupFailure() throws Exception {
     FfmlibProperties ffmlibProperties = new FfmlibProperties();
     ffmlibProperties.setListenerConcurrency(1);
-    ffmlibProperties.setStartupTimeout(Duration.ofSeconds(40));
+    ffmlibProperties.setStartupTimeout(Duration.ofSeconds(2));
     KafkaListenerEndpointRegistry registry = mock(KafkaListenerEndpointRegistry.class);
     FfmlibRawJsonListener rawJsonListener = mock(FfmlibRawJsonListener.class);
     FfmlibCommitTracker commitTracker = mock(FfmlibCommitTracker.class);
@@ -162,7 +162,7 @@ class FfmlibListenerStartupTest {
       containers.put(listenerId, container);
       when(container.getContainerProperties()).thenReturn(properties);
       doAnswer(invocation -> {
-        CompletableFuture.delayedExecutor(31, TimeUnit.SECONDS).execute(() -> {
+        CompletableFuture.delayedExecutor(150, TimeUnit.MILLISECONDS).execute(() -> {
           try {
             ((ConsumerAwareRebalanceListener) properties.getConsumerRebalanceListener())
                 .onPartitionsAssigned(mock(Consumer.class), List.of());

@@ -2,6 +2,7 @@ package us.dot.its.jpo.ode;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.annotation.PreDestroy;
 import java.util.Properties;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -43,6 +44,7 @@ public class OdeTimJsonTopology {
 
   private final KafkaStreams streams;
   private final KafkaTemplate<String, String> tombstonePublisher;
+  private final ScheduledExecutorService removalScheduler;
   private final KTableEntryRemover remover;
 
   private String topic;
@@ -80,13 +82,13 @@ public class OdeTimJsonTopology {
     this.topic = topic;
     this.ktableTopic = ktableTopic;
     this.tombstonePublisher = template;
-    ScheduledExecutorService removalScheduler = Executors.newSingleThreadScheduledExecutor(r -> {
+    this.removalScheduler = Executors.newSingleThreadScheduledExecutor(r -> {
       Thread thread = new Thread(r, "tim-ktable-removal");
       thread.setDaemon(true);
       return thread;
     });
     this.remover = new KTableEntryRemover(uuid -> store().get(uuid), this::sendTombstone,
-        removalScheduler, REMOVAL_POLL_INTERVAL_MILLIS, REMOVAL_MAX_POLLS);
+        this.removalScheduler, REMOVAL_POLL_INTERVAL_MILLIS, REMOVAL_MAX_POLLS);
     streams = new KafkaStreams(buildTopology(), streamsProperties);
     streams.setStateListener(
         (newState, oldState) -> log.info("Transitioning from {} to {}", oldState, newState));
@@ -190,6 +192,12 @@ public class OdeTimJsonTopology {
     remover.removeWhenStored(uuid);
   }
 
+  /** Shuts down the KTable removal scheduler when the application context closes. */
+  @PreDestroy
+  public void close() {
+    removalScheduler.shutdownNow();
+  }
+
   private ReadOnlyKeyValueStore<String, String> store() {
     return streams.store(StoreQueryParameters.fromNameAndType(STORE_NAME,
         QueryableStoreTypes.keyValueStore()));
@@ -200,6 +208,8 @@ public class OdeTimJsonTopology {
     tombstonePublisher.send(this.ktableTopic, uuid, null).whenCompleteAsync((result, error) -> {
       if (error != null) {
         log.error("Failed to send TIM topology tombstone for key {}: {}", uuid, error.getMessage());
+      } else if (result == null) {
+        log.debug("TIM topology tombstone skipped for disabled topic on key {}", uuid);
       } else {
         log.debug("TIM topology tombstone sent for key {}", uuid);
       }

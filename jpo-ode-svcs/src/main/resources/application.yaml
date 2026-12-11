@@ -88,6 +88,10 @@ ode:
   asn1:
     codec-mode: ${ODE_ASN1_CODEC_MODE:external}
   ffmlib:
+    native-library-path: ${ODE_FFMLIB_NATIVE_LIBRARY_PATH:}
+    text-buffer-size: ${ODE_FFM_TEXT_BUFFER_SIZE:2097152}
+    uper-buffer-size: ${ODE_FFM_UPER_BUFFER_SIZE:262144}
+    error-buffer-size: ${ODE_FFM_ERROR_BUFFER_SIZE:1024}
     listener-concurrency: ${ODE_FFM_LISTENER_CONCURRENCY:1}
     infrastructure-halt-threshold: ${ODE_FFM_INFRA_HALT_THRESHOLD:3}
     startup-timeout: ${ODE_FFM_STARTUP_TIMEOUT:120s}

@@ -40,4 +40,15 @@ class FfmlibCommitTrackerTest {
 
     assertEquals(0, tracker.inFlight());
   }
+
+  @Test
+  void completeCommitWithErrorCountsFailureEvenWithoutTrackedStart() {
+    SimpleMeterRegistry meters = new SimpleMeterRegistry();
+    FfmlibCommitTracker tracker = new FfmlibCommitTracker(meters);
+
+    tracker.completeCommit(new IllegalStateException("untracked commit failure"));
+
+    assertEquals(0, tracker.inFlight());
+    assertEquals(1.0, meters.counter("ode.ffmlib.offset.commit.failures").count());
+  }
 }

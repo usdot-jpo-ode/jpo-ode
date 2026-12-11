@@ -316,6 +316,21 @@ class RawEncodedJsonServiceFfmTest {
         SupportedMessageType.BSM).metadata().getAsn1());
   }
 
+  @Test
+  void rejectsNestedObjectOrArrayInPayloadDataBytes() throws Exception {
+    RawEncodedJsonService service = new RawEncodedJsonService(new ObjectMapper());
+    String payload = CodecUtils.toHex(fixtureBytes());
+    String nestedObject = "{\"metadata\":{},\"payload\":{\"data\":{\"bytes\":{\"bytes\":\""
+        + payload + "\"}}}}";
+    String nestedArray = "{\"metadata\":{},\"payload\":{\"data\":{\"bytes\":[\""
+        + payload + "\"]}}}";
+
+    assertThrows(IllegalArgumentException.class,
+        () -> service.parseFfmDecodeInput(nestedObject, SupportedMessageType.BSM));
+    assertThrows(IllegalArgumentException.class,
+        () -> service.parseFfmDecodeInput(nestedArray, SupportedMessageType.BSM));
+  }
+
   private static byte[] fixtureBytes() throws Exception {
     Path fixture = Path.of("src/test/resources/us/dot/its/jpo/ode/udp/bsm/"
         + "BsmReceiverTest_ValidBSM.txt");

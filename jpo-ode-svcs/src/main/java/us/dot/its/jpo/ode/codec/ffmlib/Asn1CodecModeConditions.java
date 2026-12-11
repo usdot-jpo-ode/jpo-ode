@@ -25,6 +25,14 @@ public final class Asn1CodecModeConditions {
     }
   }
 
+  /** Matches in-process FFM codec mode. */
+  public static final class Ffm implements Condition {
+    @Override
+    public boolean matches(ConditionContext context, AnnotatedTypeMetadata metadata) {
+      return codecMode(context) == CodecMode.ffm;
+    }
+  }
+
   /** Binds the configured codec mode, defaulting to external when it is unset or empty. */
   static CodecMode codecMode(ConditionContext context) {
     return Binder.get(context.getEnvironment()).bind("ode.asn1.codec-mode", CodecMode.class)

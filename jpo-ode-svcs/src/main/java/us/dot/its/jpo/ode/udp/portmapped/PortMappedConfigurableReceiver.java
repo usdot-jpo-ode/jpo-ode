@@ -2,6 +2,7 @@ package us.dot.its.jpo.ode.udp.portmapped;
 
 import java.net.DatagramPacket;
 import java.net.InetAddress;
+import java.util.Arrays;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.tomcat.util.buf.HexUtils;
 import org.springframework.kafka.core.KafkaTemplate;
@@ -80,8 +81,11 @@ public class PortMappedConfigurableReceiver extends GenericReceiver {
         senderPort = packet.getPort();
         log.debug("Packet received from {}:{}", senderIp, senderPort);
 
-        String payloadHexString = HexUtils.toHexString(payload).toLowerCase();
-        log.debug("Raw Payload {}", payloadHexString);
+        if (log.isDebugEnabled()) {
+          byte[] relevant = Arrays.copyOfRange(payload, packet.getOffset(),
+              packet.getOffset() + packet.getLength());
+          log.debug("Raw Payload {}", HexUtils.toHexString(relevant).toLowerCase());
+        }
 
         routeMessageByMessageType(this.ingestConfig.getType(), packet);
 

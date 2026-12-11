@@ -13,7 +13,7 @@ the repository root.
 | `run_linux_codec_comparison.py` | Compare message types sequentially using prepared packet corpora on the local Compose stack. Supports a separate four-worker external run. |
 | `run_linux_multitype_compare.py` | Compare FFM and four-worker external ADM from the current checkout using isolated Compose projects and ten evenly interleaved message types. |
 | `generate_multitype_corpus.py` | Generate and validate the 51,000 unique beta6-encoded packets per type required for the mixed 500/s comparison. |
-| `test_decode_benchmark.py`, `test_codec_comparison.py`, `test_multitype_compare.py` | Unit tests for benchmark logic and runner helpers. |
+| `test_decode_benchmark.py`, `test_codec_comparison.py`, `test_latency_override.py`, `test_multitype_compare.py` | Unit tests for benchmark logic and runner helpers. |
 | `Dockerfile`, `requirements.txt` | Pinned Python container and Kafka client dependency for the Compose benchmark service. |
 | `docker-compose.benchmark.yml` | Compose overlay that defines the `decode-benchmark` service under the `benchmark` profile. |
 

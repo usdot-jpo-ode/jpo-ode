@@ -99,15 +99,21 @@ public class FfmlibProperties {
   }
 
   /**
-   * Rejects settings that would leave UDP traffic undecoded. Called only in FFM mode, because
-   * these settings are ignored in external mode.
+   * Rejects invalid FFM settings that would leave UDP traffic undecoded or prevent startup. Called
+   * only in FFM mode, because these settings are ignored in external mode.
    *
-   * @throws IllegalStateException when raw-topic routing is combined with raw publishing disabled
+   * @throws IllegalStateException when FFM settings are invalid
    */
   public void validate() {
-    if (udpRouting == UdpRouting.RAW_TOPIC && !rawPublish) {
+    if (!isDirectUdpRouting() && !rawPublish) {
       throw new IllegalStateException("ode.ffmlib.raw-publish=false requires "
           + "ode.ffmlib.udp-routing=direct; raw-topic routing decodes from the raw topics");
+    }
+    if (listenerConcurrency < 1) {
+      throw new IllegalStateException("ode.ffmlib.listener-concurrency must be at least 1");
+    }
+    if (startupTimeout == null || startupTimeout.isZero() || startupTimeout.isNegative()) {
+      throw new IllegalStateException("ode.ffmlib.startup-timeout must be positive");
     }
   }
 

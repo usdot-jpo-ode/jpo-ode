@@ -5,6 +5,8 @@ import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -55,10 +57,12 @@ public class FfmlibRawJsonListener implements HealthIndicator {
   private final MeterRegistry meters;
   private final int infrastructureHaltThreshold;
   private final Map<String, String> unhealthyListeners = new ConcurrentHashMap<>();
-  private final Map<String, AtomicInteger> consecutiveInfrastructureFailures =
+  private final Map<String, String> stoppedListeners = new ConcurrentHashMap<>();
+  private final Map<TopicPartition, AtomicInteger> consecutiveInfrastructureFailures =
       new ConcurrentHashMap<>();
   private final Map<SupportedMessageType, Counter> infrastructureQuarantines =
       new ConcurrentHashMap<>();
+  private final Map<String, Counter> rejectedQuarantines = new ConcurrentHashMap<>();
   // Sends that were still unresolved when their record's confirmation timed out, at most one per
   // input partition. A redelivery of that record waits for the earlier send instead of sending
   // again, so a Kafka outage does not queue several copies of the same record.
@@ -131,94 +135,86 @@ public class FfmlibRawJsonListener implements HealthIndicator {
 
   @KafkaListener(id = "RawEncodedBSMJsonRouter", groupId = "RawEncodedBSMJsonRouter",
       topics = "${ode.kafka.topics.raw-encoded-json.bsm}",
-      containerFactory = "ffmlibKafkaListenerContainerFactory",
-      concurrency = "${ode.ffmlib.listener-concurrency:1}", autoStartup = "false")
+      containerFactory = "ffmlibKafkaListenerContainerFactory", autoStartup = "false")
   public void bsm(ConsumerRecord<String, String> record, Acknowledgment acknowledgment) {
     consume(SupportedMessageType.BSM, "RawEncodedBSMJsonRouter", record, acknowledgment);
   }
 
   @KafkaListener(id = "RawEncodedSPATJsonRouter", groupId = "RawEncodedSPATJsonRouter",
       topics = "${ode.kafka.topics.raw-encoded-json.spat}",
-      containerFactory = "ffmlibKafkaListenerContainerFactory",
-      concurrency = "${ode.ffmlib.listener-concurrency:1}", autoStartup = "false")
+      containerFactory = "ffmlibKafkaListenerContainerFactory", autoStartup = "false")
   public void spat(ConsumerRecord<String, String> record, Acknowledgment acknowledgment) {
     consume(SupportedMessageType.SPAT, "RawEncodedSPATJsonRouter", record, acknowledgment);
   }
 
   @KafkaListener(id = "RawEncodedMAPJsonRouter", groupId = "RawEncodedMAPJsonRouter",
       topics = "${ode.kafka.topics.raw-encoded-json.map}",
-      containerFactory = "ffmlibKafkaListenerContainerFactory",
-      concurrency = "${ode.ffmlib.listener-concurrency:1}", autoStartup = "false")
+      containerFactory = "ffmlibKafkaListenerContainerFactory", autoStartup = "false")
   public void map(ConsumerRecord<String, String> record, Acknowledgment acknowledgment) {
     consume(SupportedMessageType.MAP, "RawEncodedMAPJsonRouter", record, acknowledgment);
   }
 
   @KafkaListener(id = "RawEncodedTIMJsonRouter", groupId = "RawEncodedTIMJsonRouter",
       topics = "${ode.kafka.topics.raw-encoded-json.tim}",
-      containerFactory = "ffmlibKafkaListenerContainerFactory",
-      concurrency = "${ode.ffmlib.listener-concurrency:1}", autoStartup = "false")
+      containerFactory = "ffmlibKafkaListenerContainerFactory", autoStartup = "false")
   public void tim(ConsumerRecord<String, String> record, Acknowledgment acknowledgment) {
     consume(SupportedMessageType.TIM, "RawEncodedTIMJsonRouter", record, acknowledgment);
   }
 
   @KafkaListener(id = "RawEncodedSRMJsonRouter", groupId = "RawEncodedSRMJsonRouter",
       topics = "${ode.kafka.topics.raw-encoded-json.srm}",
-      containerFactory = "ffmlibKafkaListenerContainerFactory",
-      concurrency = "${ode.ffmlib.listener-concurrency:1}", autoStartup = "false")
+      containerFactory = "ffmlibKafkaListenerContainerFactory", autoStartup = "false")
   public void srm(ConsumerRecord<String, String> record, Acknowledgment acknowledgment) {
     consume(SupportedMessageType.SRM, "RawEncodedSRMJsonRouter", record, acknowledgment);
   }
 
   @KafkaListener(id = "RawEncodedSSMJsonRouter", groupId = "RawEncodedSSMJsonRouter",
       topics = "${ode.kafka.topics.raw-encoded-json.ssm}",
-      containerFactory = "ffmlibKafkaListenerContainerFactory",
-      concurrency = "${ode.ffmlib.listener-concurrency:1}", autoStartup = "false")
+      containerFactory = "ffmlibKafkaListenerContainerFactory", autoStartup = "false")
   public void ssm(ConsumerRecord<String, String> record, Acknowledgment acknowledgment) {
     consume(SupportedMessageType.SSM, "RawEncodedSSMJsonRouter", record, acknowledgment);
   }
 
   @KafkaListener(id = "RawEncodedPSMJsonRouter", groupId = "RawEncodedPSMJsonRouter",
       topics = "${ode.kafka.topics.raw-encoded-json.psm}",
-      containerFactory = "ffmlibKafkaListenerContainerFactory",
-      concurrency = "${ode.ffmlib.listener-concurrency:1}", autoStartup = "false")
+      containerFactory = "ffmlibKafkaListenerContainerFactory", autoStartup = "false")
   public void psm(ConsumerRecord<String, String> record, Acknowledgment acknowledgment) {
     consume(SupportedMessageType.PSM, "RawEncodedPSMJsonRouter", record, acknowledgment);
   }
 
   @KafkaListener(id = "RawEncodedSDSMJsonRouter", groupId = "RawEncodedSDSMJsonRouter",
       topics = "${ode.kafka.topics.raw-encoded-json.sdsm}",
-      containerFactory = "ffmlibKafkaListenerContainerFactory",
-      concurrency = "${ode.ffmlib.listener-concurrency:1}", autoStartup = "false")
+      containerFactory = "ffmlibKafkaListenerContainerFactory", autoStartup = "false")
   public void sdsm(ConsumerRecord<String, String> record, Acknowledgment acknowledgment) {
     consume(SupportedMessageType.SDSM, "RawEncodedSDSMJsonRouter", record, acknowledgment);
   }
 
   @KafkaListener(id = "RawEncodedRTCMJsonRouter", groupId = "RawEncodedRTCMJsonRouter",
       topics = "${ode.kafka.topics.raw-encoded-json.rtcm}",
-      containerFactory = "ffmlibKafkaListenerContainerFactory",
-      concurrency = "${ode.ffmlib.listener-concurrency:1}", autoStartup = "false")
+      containerFactory = "ffmlibKafkaListenerContainerFactory", autoStartup = "false")
   public void rtcm(ConsumerRecord<String, String> record, Acknowledgment acknowledgment) {
     consume(SupportedMessageType.RTCM, "RawEncodedRTCMJsonRouter", record, acknowledgment);
   }
 
   @KafkaListener(id = "RawEncodedRSMJsonRouter", groupId = "RawEncodedRSMJsonRouter",
       topics = "${ode.kafka.topics.raw-encoded-json.rsm}",
-      containerFactory = "ffmlibKafkaListenerContainerFactory",
-      concurrency = "${ode.ffmlib.listener-concurrency:1}", autoStartup = "false")
+      containerFactory = "ffmlibKafkaListenerContainerFactory", autoStartup = "false")
   public void rsm(ConsumerRecord<String, String> record, Acknowledgment acknowledgment) {
     consume(SupportedMessageType.RSM, "RawEncodedRSMJsonRouter", record, acknowledgment);
   }
 
   @Override
   public Health health() {
+    Map<String, String> allUnhealthy = new HashMap<>(unhealthyListeners);
+    allUnhealthy.putAll(stoppedListeners);
     if (!startupComplete) {
       return Health.down().withDetail("ffmStartup", "listeners_not_ready")
-          .withDetail("ffmListeners", Map.copyOf(unhealthyListeners)).build();
+          .withDetail("ffmListeners", Map.copyOf(allUnhealthy)).build();
     }
-    if (unhealthyListeners.isEmpty()) {
+    if (allUnhealthy.isEmpty()) {
       return Health.up().build();
     }
-    return Health.down().withDetail("ffmListeners", Map.copyOf(unhealthyListeners)).build();
+    return Health.down().withDetail("ffmListeners", Map.copyOf(allUnhealthy)).build();
   }
 
   /** Marks the service ready after every configured raw consumer has joined its group. */
@@ -232,11 +228,30 @@ public class FfmlibRawJsonListener implements HealthIndicator {
     unhealthyListeners.put("startup", error.getClass().getSimpleName());
   }
 
-  /** Marks a raw listener unhealthy after Kafka reports an offset commit failure. */
+  /** Marks a raw listener unhealthy after Kafka reports a non-transient offset commit failure. */
   void recordCommitFailure(String listenerId, Exception error) {
-    unhealthyListeners.put(listenerId, "offset_commit_" + error.getClass().getSimpleName());
+    String reason = "offset_commit_" + error.getClass().getSimpleName();
+    unhealthyListeners.put(listenerId, reason);
     log.error("Offset commit failed for FFM listener {}; confirmed output may replay", listenerId,
         error);
+  }
+
+  /** Records that a listener container is stopping so sibling threads cannot clear DOWN health. */
+  void markListenerStopped(String listenerId, String reason) {
+    unhealthyListeners.put(listenerId, reason);
+    stoppedListeners.put(listenerId, reason);
+  }
+
+  /** Clears per-partition pending send and failure state when partitions are revoked or lost. */
+  void clearPartitionState(Collection<TopicPartition> partitions) {
+    if (partitions == null) {
+      return;
+    }
+    for (TopicPartition partition : partitions) {
+      pendingOutputs.remove(partition);
+      pendingQuarantines.remove(partition);
+      consecutiveInfrastructureFailures.remove(partition);
+    }
   }
 
   private void consume(SupportedMessageType type, String listenerId,
@@ -264,6 +279,7 @@ public class FfmlibRawJsonListener implements HealthIndicator {
       return;
     }
 
+    TopicPartition partition = new TopicPartition(record.topic(), record.partition());
     PublicationOutcome outcome;
     try {
       outcome = publishWithRetry(record, prepared);
@@ -272,7 +288,7 @@ public class FfmlibRawJsonListener implements HealthIndicator {
       log.error("Kafka rejected the decoded output for {} offset {}; quarantining the raw record",
           record.topic(), record.offset(), rejected.getCause());
       quarantine(record, listenerId, rawTopic(type), FfmlibFailures.OUTPUT_REJECTED, 1);
-      resetInfrastructureFailures(listenerId);
+      resetInfrastructureFailures(partition);
       acknowledge(listenerId, acknowledgment);
       unhealthyListeners.remove(listenerId);
       return;
@@ -280,9 +296,10 @@ public class FfmlibRawJsonListener implements HealthIndicator {
       unhealthyListeners.put(listenerId, error.getClass().getSimpleName());
       throw error;
     }
-    resetInfrastructureFailures(listenerId);
+    resetInfrastructureFailures(partition);
     if (outcome == PublicationOutcome.SKIPPED_DISABLED) {
       acknowledge(listenerId, acknowledgment);
+      unhealthyListeners.remove(listenerId);
       return;
     }
     decoder.recordRawConfirmed(prepared);
@@ -300,12 +317,13 @@ public class FfmlibRawJsonListener implements HealthIndicator {
   private void rejectRecord(SupportedMessageType type, String listenerId,
       ConsumerRecord<String, String> record, Acknowledgment acknowledgment, Exception error,
       boolean decodedMapping) {
+    TopicPartition partition = new TopicPartition(record.topic(), record.partition());
     FfmlibDecodeService.InfrastructureFailure failure =
         FfmlibFailures.findInfrastructureFailure(error);
     if (failure == null) {
       quarantine(record, listenerId, rawTopic(type), FfmlibFailures.category(error,
           decodedMapping), 1);
-      resetInfrastructureFailures(listenerId);
+      resetInfrastructureFailures(partition);
       acknowledge(listenerId, acknowledgment);
       // A confirmed quarantine shows that earlier publication failures have cleared.
       unhealthyListeners.remove(listenerId);
@@ -313,13 +331,15 @@ public class FfmlibRawJsonListener implements HealthIndicator {
     }
 
     AtomicInteger failures = consecutiveInfrastructureFailures
-        .computeIfAbsent(listenerId, id -> new AtomicInteger());
+        .computeIfAbsent(partition, key -> new AtomicInteger());
     // The count is stored only after the record is quarantined, so a record redelivered after a
     // failed quarantine publication is not counted twice.
     int consecutive = failures.get() + 1;
     if (consecutive >= infrastructureHaltThreshold) {
       if (!decoder.codecDecodesReferenceMessage()) {
-        unhealthyListeners.put(listenerId, "infrastructure_" + failure.getClass().getSimpleName());
+        String reason = "infrastructure_" + failure.getClass().getSimpleName();
+        unhealthyListeners.put(listenerId, reason);
+        stoppedListeners.put(listenerId, reason);
         log.error("FFM native decode failed operationally for {} consecutive records on listener"
             + " {} and the codec cannot decode a reference message; stopping it and leaving {}"
             + " offset {} uncommitted", consecutive, listenerId, record.topic(), record.offset(),
@@ -345,8 +365,8 @@ public class FfmlibRawJsonListener implements HealthIndicator {
     unhealthyListeners.remove(listenerId);
   }
 
-  private void resetInfrastructureFailures(String listenerId) {
-    AtomicInteger failures = consecutiveInfrastructureFailures.get(listenerId);
+  private void resetInfrastructureFailures(TopicPartition partition) {
+    AtomicInteger failures = consecutiveInfrastructureFailures.get(partition);
     if (failures != null) {
       failures.set(0);
     }
@@ -466,6 +486,15 @@ public class FfmlibRawJsonListener implements HealthIndicator {
           + "uncommitted", dltTopic, original.topic(), original.offset(), error);
       throw new IllegalStateException("FFM quarantine publication interrupted", error);
     } catch (Exception error) {
+      if (FfmlibFailures.isRecordRejection(error)) {
+        // Kafka rejects the dead-letter record itself (for example, adding headers pushed it over
+        // max.request.size). Retrying it forever would wedge the partition, so drop it and commit.
+        rejectedQuarantines.computeIfAbsent(dltTopic, topic -> meters.counter(
+            "ode.ffmlib.quarantine.rejected", "topic", topic)).increment();
+        log.error("Kafka rejected the FFM quarantine record for {} ({} offset {}); dropping it"
+            + " and committing the offset", dltTopic, original.topic(), original.offset(), error);
+        return;
+      }
       if (error instanceof TimeoutException) {
         // As with decoded output, a redelivery waits for this send instead of sending again.
         pendingQuarantines.put(partition, new PendingSend<>(original.offset(), confirmation));
