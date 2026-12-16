@@ -9,9 +9,10 @@ The purpose of these diagrams is to show:
 |---|---|
 | [ODE Decoding Data Flow](ODE%20Decoding%20Data%20Flow.drawio.png) | UDP ingestion and log import, ASN.1 decoding and JSON processing for every message type. `<T>` stands for BSM, MAP, SPAT, TIM, SRM, SSM, PSM, SDSM, RTCM or RSM. |
 | [ODE Encoding Data Flow](ODE%20Encoding%20Data%20Flow.drawio.png) | TIM deposit, ASN.1 encoding, signing and delivery to the RSUs and the SDX. |
-| Message type diagrams | The decoding flow for one message type, with its exact topic names. The TIM diagram also includes the encoding flow. See [FFM Data Flows by Message Type](#ffm-data-flows-by-message-type) for the links. |
 
-Every diagram draws the `external` and `ffm` codec modes on the same layout. Colored paths are alternatives selected by configuration. They do not run at the same time.
+Every diagram draws the `external` and `ffm` codec modes on the same layout. Colored paths are alternatives selected by configuration. They do not run at the same time. All message types share the same decoding pipeline; per-type receivers, topics, and downstream consumers are listed in [Data Flows by Message Type](#data-flows-by-message-type).
+
+Each `.drawio.png` file embeds its editable draw.io (`mxfile`) XML source in PNG metadata and can be opened directly in [diagrams.net](https://app.diagrams.net/) (or a Draw.io editor extension) for future updates.
 
 ## Key Explanation
 
@@ -344,21 +345,21 @@ Drawn in orange in the [ODE Encoding Data Flow](ODE%20Encoding%20Data%20Flow.dra
 5. The required TIM, certificate-expiration, filtered-TIM, and SDX Kafka sends are confirmed within a shared 10-second budget before the request returns success.
 6. Native input errors return HTTP 400. Operational and publication failures return HTTP 500.
 
-### FFM Data Flows by Message Type
-Each type has its own listener, direct decoder path, raw topic, decoded topic, and dead-letter topic. Only the names differ between types. Every message type diagram draws the UDP receiver paths and the offloaded-file (log import) path.
+### Data Flows by Message Type
+All ten message types share the common decoding pipeline in [ODE Decoding Data Flow](ODE%20Decoding%20Data%20Flow.drawio.png) (UDP ingestion and log import). Each type has its own receiver, raw-topic listener or external router, direct decoder path, raw topic, decoded topic, and FFM dead-letter topic. TIM also has the encoding flow in [ODE Encoding Data Flow](ODE%20Encoding%20Data%20Flow.drawio.png).
 
-| Message type | Receiver | Raw topic | Decoded topic | Dead-letter topic | Diagram |
+| Message type | Receiver | Raw topic | Decoded topic | FFM dead-letter topic | Downstream consumers |
 |---|---|---|---|---|---|
-| BSM | BsmReceiver | OdeRawEncodedBSMJson | OdeBsmJson | dlq.OdeRawEncodedBSMJson | [BSM Data Flow](bsm/BSM%20Data%20Flow.drawio.png) |
-| TIM | TimReceiver | OdeRawEncodedTIMJson | OdeTimJson | dlq.OdeRawEncodedTIMJson | [TIM Data Flow](tim/TIM%20Data%20Flow.drawio.png) |
-| SPAT | SpatReceiver | OdeRawEncodedSPATJson | OdeSpatJson | dlq.OdeRawEncodedSPATJson | [SPAT Data Flow](spat/SPAT%20Data%20Flow.drawio.png) |
-| MAP | MapReceiver | OdeRawEncodedMAPJson | OdeMapJson | dlq.OdeRawEncodedMAPJson | [MAP Data Flow](map/MAP%20Data%20Flow.drawio.png) |
-| SRM | SrmReceiver | OdeRawEncodedSRMJson | OdeSrmJson | dlq.OdeRawEncodedSRMJson | [SRM Data Flow](srm/SRM%20Data%20Flow.drawio.png) |
-| SSM | SsmReceiver | OdeRawEncodedSSMJson | OdeSsmJson | dlq.OdeRawEncodedSSMJson | [SSM Data Flow](ssm/SSM%20Data%20Flow.drawio.png) |
-| PSM | PsmReceiver | OdeRawEncodedPSMJson | OdePsmJson | dlq.OdeRawEncodedPSMJson | [PSM Data Flow](psm/PSM%20Data%20Flow.drawio.png) |
-| SDSM | SdsmReceiver | OdeRawEncodedSDSMJson | OdeSdsmJson | dlq.OdeRawEncodedSDSMJson | [SDSM Data Flow](sdsm/SDSM%20Data%20Flow.drawio.png) |
-| RTCM | RtcmReceiver | OdeRawEncodedRTCMJson | OdeRtcmJson | dlq.OdeRawEncodedRTCMJson | [RTCM Data Flow](rtcm/RTCM%20Data%20Flow.drawio.png) |
-| RSM | RsmReceiver | OdeRawEncodedRSMJson | OdeRsmJson | dlq.OdeRawEncodedRSMJson | [RSM Data Flow](rsm/RSM%20Data%20Flow.drawio.png) |
+| BSM | BsmReceiver | OdeRawEncodedBSMJson | OdeBsmJson | dlq.OdeRawEncodedBSMJson | PPM, GeoJSON Converter, Conflict Monitor |
+| TIM | TimReceiver | OdeRawEncodedTIMJson | OdeTimJson | dlq.OdeRawEncodedTIMJson | TIM KTable (`TMC`-generated only) |
+| SPAT | SpatReceiver | OdeRawEncodedSPATJson | OdeSpatJson | dlq.OdeRawEncodedSPATJson | GeoJSON Converter, Conflict Monitor |
+| MAP | MapReceiver | OdeRawEncodedMAPJson | OdeMapJson | dlq.OdeRawEncodedMAPJson | GeoJSON Converter, Conflict Monitor |
+| SRM | SrmReceiver | OdeRawEncodedSRMJson | OdeSrmJson | dlq.OdeRawEncodedSRMJson | GeoJSON Converter, Conflict Monitor |
+| SSM | SsmReceiver | OdeRawEncodedSSMJson | OdeSsmJson | dlq.OdeRawEncodedSSMJson | GeoJSON Converter, Conflict Monitor |
+| PSM | PsmReceiver | OdeRawEncodedPSMJson | OdePsmJson | dlq.OdeRawEncodedPSMJson | GeoJSON Converter |
+| SDSM | SdsmReceiver | OdeRawEncodedSDSMJson | OdeSdsmJson | dlq.OdeRawEncodedSDSMJson | None |
+| RTCM | RtcmReceiver | OdeRawEncodedRTCMJson | OdeRtcmJson | dlq.OdeRawEncodedRTCMJson | GeoJSON Converter, Conflict Monitor |
+| RSM | RsmReceiver | OdeRawEncodedRSMJson | OdeRsmJson | dlq.OdeRawEncodedRSMJson | None |
 
 ### FFM Delivery and Failures
 - The raw-topic route delivers at least once, and the direct route delivers at most once. If the ODE stops after the decoded output is confirmed but before the raw offset is committed, the record is decoded and published again on restart.
